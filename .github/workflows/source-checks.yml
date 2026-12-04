@@ -1,0 +1,117 @@
+name: Source checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxcb1-dev libxkbcommon-dev libwayland-dev \
+            libgl1-mesa-dev libgl1-mesa-dri libcairo2 libportaudio2 ffmpeg xvfb xauth pkg-config
+      - if: runner.os == 'macOS'
+        run: brew install cairo ffmpeg portaudio
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-cairo
+      - name: Select the Windows Cairo DLL and install FFmpeg
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $cairo = Join-Path $env:MSYS2_LOCATION 'ucrt64/bin'
+          "CAIROCFFI_DLL_DIRECTORIES=$cairo" >> $env:GITHUB_ENV
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or
+              !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+              choco install ffmpeg -y --no-progress
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Select the stable native toolchain
+        run: rustup update stable --no-self-update
+      - name: Test and build the native editor
+        run: |
+          cargo +stable test --release --locked
+          cargo +stable build --release --locked
+      - name: Install and test the Python companion
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+          fi
+          python -m venv .venv
+          if [ "$RUNNER_OS" = Windows ]; then
+            venv=.venv/Scripts/python.exe
+          else
+            venv=.venv/bin/python
+          fi
+          "$venv" -m pip install -r requirements.txt
+          "$venv" -c "import cairocffi; print(cairocffi.cairo_version_string())"
+          "$venv" -m unittest discover -s tests
+      - name: Verify workspace discovery and actual exports
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            venv=.venv/Scripts/python.exe
+            native=target/release/music-tools.exe
+          else
+            venv=.venv/bin/python
+            native=target/release/music-tools
+          fi
+          "$venv" scripts/source-smoke.py "$native" "$RUNNER_TEMP/partlantern-exports"
+      - name: Verify Linux window rendering
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          xvfb-run -a .venv/bin/python scripts/source-smoke.py target/release/music-tools \
+            "$RUNNER_TEMP/partlantern-gui" --gui-only
+      - name: Try window rendering on the hosted desktop
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            venv=.venv/Scripts/python.exe
+            native=target/release/music-tools.exe
+          else
+            venv=.venv/bin/python
+            native=target/release/music-tools
+          fi
+          "$venv" scripts/source-smoke.py "$native" "$RUNNER_TEMP/partlantern-gui" --gui-only
+      - name: Upload fictional export and window evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: source-checks-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/partlantern-exports/*.wav
+            ${{ runner.temp }}/partlantern-exports/*.musicxml
+            ${{ runner.temp }}/partlantern-exports/*.pdf
+            ${{ runner.temp }}/partlantern-exports/*.mp4
+            ${{ runner.temp }}/partlantern-gui/*/studio.png
+          if-no-files-found: ignore

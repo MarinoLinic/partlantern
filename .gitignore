@@ -1,0 +1,24 @@
+.venv/
+.local/
+/target/
+__pycache__/
+*.py[cod]
+*.wav
+*.mp3
+*.flac
+*.mp4
+!docs/demo/lantern-study.mp4
+*.mid
+*.midi
+
+# Local score, playback, instrument, and credential material
+*.pdf
+*.musicxml
+*.mxl
+*.sf2
+*.sf3
+*.sfz
+*.vstpreset
+*.vst3
+.env
+.env.*
