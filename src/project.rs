@@ -518,28 +518,45 @@ impl Project {
 
     pub fn regions(&self) -> Vec<MidiClip> {
         let mut clips = self.midi_clips.clone();
-        for track in 0..self.tracks.len() {
+        let mut notes_by_track = vec![Vec::new(); self.tracks.len()];
+        for note in &self.notes {
+            if let Some(notes) = notes_by_track.get_mut(note.track)
+                && !note.start.is_nan()
+            {
+                notes.push(note);
+            }
+        }
+        for (track, notes) in notes_by_track.iter_mut().enumerate() {
             let mut occupied: Vec<_> = clips
                 .iter()
                 .filter(|c| c.track == track)
                 .map(|c| (c.start, c.end))
                 .collect();
             occupied.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let has_explicit = !occupied.is_empty();
+            if has_explicit {
+                notes.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
+            }
             let mut lower = 0.;
             for (upper, next) in occupied
                 .iter()
                 .copied()
                 .chain(std::iter::once((300.001, 300.001)))
             {
-                let notes = self
-                    .notes
+                let candidates = if has_explicit {
+                    let first = notes.partition_point(|note| note.start < lower);
+                    let last = notes.partition_point(|note| note.start < upper);
+                    notes.get(first..last).unwrap_or_default()
+                } else {
+                    notes.as_slice()
+                };
+                let (start, end) = candidates
                     .iter()
-                    .filter(|n| n.track == track && n.start >= lower && n.start < upper);
-                let (start, end) = notes.fold((300.001_f64, 0_f64), |(a, b), n| {
-                    (a.min(n.start), b.max(n.end))
-                });
+                    .filter(|n| n.start >= lower && n.start < upper)
+                    .fold((300.001_f64, 0_f64), |(a, b), n| {
+                        (a.min(n.start), b.max(n.end))
+                    });
                 if end > start {
-                    let has_explicit = !occupied.is_empty();
                     let (start, end) = if has_explicit {
                         (start, end.min(upper))
                     } else {
@@ -607,6 +624,76 @@ pub fn pitch_name(pitch: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn implicit_regions_respect_explicit_clip_edges_and_track_sustain() {
+        let note = |track, start, end| Note {
+            start,
+            end,
+            pitch: 60,
+            velocity: 80,
+            track,
+            bends: Vec::new(),
+        };
+        let clip = |start, end, name: &str| MidiClip {
+            track: 0,
+            start,
+            end,
+            name: name.into(),
+        };
+        let project = Project {
+            tracks: vec![
+                Track {
+                    name: "Lead".into(),
+                    ..Track::default()
+                },
+                Track {
+                    name: "Keys".into(),
+                    ..Track::default()
+                },
+            ],
+            notes: vec![
+                note(0, 4., 4.5),
+                note(0, 2., 2.5),
+                note(1, 1., 2.),
+                note(0, 1., 1.5),
+                Note {
+                    pitch: 61,
+                    ..note(0, 0.25, 1.1)
+                },
+            ],
+            sustain: vec![
+                Sustain {
+                    track: 1,
+                    time: 0.5,
+                    value: 127,
+                },
+                Sustain {
+                    track: 1,
+                    time: 2.5,
+                    value: 0,
+                },
+            ],
+            midi_clips: vec![clip(3., 4., "Second"), clip(1., 2., "First")],
+            ..Project::default()
+        };
+        let regions = project.regions();
+        let spans = regions
+            .iter()
+            .map(|clip| (clip.track, clip.start, clip.end, clip.name.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            spans,
+            [
+                (0, 0.25, 1., "Lead"),
+                (0, 1., 2., "First"),
+                (0, 2., 2.5, "Lead"),
+                (0, 3., 4., "Second"),
+                (0, 4., 4.5, "Lead"),
+                (1, 0.5, 2.5, "Keys"),
+            ]
+        );
+    }
 
     #[test]
     fn load_relocates_missing_managed_preset_without_modifying_project() -> Result<()> {
