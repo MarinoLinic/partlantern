@@ -1,7 +1,12 @@
 //! Written parts and musical time shared by both score export paths.
 use crate::project::{Note, Project};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+};
 
 pub const DIVISIONS: i32 = 4;
 
@@ -97,6 +102,13 @@ fn meter_valid((beats, unit): (u8, u8)) -> bool {
 }
 
 impl Layout {
+    pub fn write(&self, path: &Path) -> anyhow::Result<()> {
+        let mut writer = BufWriter::new(File::create_new(path)?);
+        serde_json::to_writer(&mut writer, self)?;
+        writer.flush()?;
+        Ok(())
+    }
+
     pub fn new(project: &Project, notes: &[&Note]) -> Self {
         let written: Vec<_> = notes.iter().flat_map(|note| landing_notes(note)).collect();
         let notes = &written;

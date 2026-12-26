@@ -163,10 +163,7 @@ fn run() -> Result<()> {
         "--notation-model" => {
             let project = project::Project::load(&arg(1)?)?;
             let notes = project.notes.iter().collect::<Vec<_>>();
-            serde_json::to_writer(
-                std::fs::File::create_new(arg(2)?)?,
-                &notation::Layout::new(&project, &notes),
-            )?;
+            notation::Layout::new(&project, &notes).write(&arg(2)?)?;
         }
         "--library-status" => {
             let root = runtime::workspace(args.get(1).map(PathBuf::from))?;

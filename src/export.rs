@@ -394,10 +394,7 @@ pub fn score(root: &Path, project: &crate::project::Project, target: &Path) -> R
     let layout = stage.path().join("notation.json");
     project.save(&source)?;
     let notes = project.notes.iter().collect::<Vec<_>>();
-    serde_json::to_writer(
-        std::fs::File::create_new(&layout)?,
-        &crate::notation::Layout::new(project, &notes),
-    )?;
+    crate::notation::Layout::new(project, &notes).write(&layout)?;
     let process = crate::audio::command(&python)
         .arg(source_checkout.join("music_tools_entry.py"))
         .arg("score")
